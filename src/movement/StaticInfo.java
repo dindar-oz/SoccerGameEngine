@@ -1,6 +1,5 @@
 package movement;
 
-import movement.steering.SteeringInfo;
 import math.geom2d.Vector2D;
 
 
@@ -19,20 +18,21 @@ public class StaticInfo {
         this.orientationType = orientationType;
     }
 
+    public StaticInfo(Vector2D position, double orientation) {
+        this(position, orientation, OrientationType.Explicit);
+    }
+
+    /** Returns an independent copy; changing the copy never affects the original. */
+    public StaticInfo copy() {
+        return new StaticInfo(position.clone(), orientation, orientationType);
+    }
+
     public OrientationType getOrientationType() {
         return orientationType;
     }
 
     public void setOrientationType(OrientationType orientationType) {
         this.orientationType = orientationType;
-    }
-
-
-
-    public StaticInfo(Vector2D position, double orientation) {
-        this.position = position;
-        this.orientation = orientation;
-        orientationType = OrientationType.Explicit;
     }
 
     public Vector2D getPosition() {
@@ -51,21 +51,16 @@ public class StaticInfo {
         this.orientation = orientation;
     }
 
-    public void update(KinematicInfo kinematicInfo, SteeringInfo steeringInfo, double time) {
-        position= position.plus(kinematicInfo.velocity.times(time));
-        if (steeringInfo.steeringType== SteeringInfo.SteeringType.Dynamic)
-            position = position.plus(steeringInfo.linear.times(0.5*time*time));
-        if (orientationType== OrientationType.VelocityBased && (kinematicInfo.velocity.norm()>0))
-        {
-            orientation =  Math.atan2(kinematicInfo.velocity.y(),kinematicInfo.velocity.x());
-        }
-        else{
-            orientation += kinematicInfo.rotation*time;
-            if (steeringInfo.steeringType== SteeringInfo.SteeringType.Dynamic)
-                orientation+= steeringInfo.angular*time*time*0.5;
-        }
-
-
+    /**
+     * Semi-implicit Euler step: the velocity in {@code kinematicInfo} has already been updated
+     * for this step, so the position simply advances by {@code velocity * time}.
+     */
+    public void update(KinematicInfo kinematicInfo, double time) {
+        position = position.plus(kinematicInfo.velocity.times(time));
+        if (orientationType == OrientationType.VelocityBased && kinematicInfo.velocity.norm() > 0)
+            orientation = Math.atan2(kinematicInfo.velocity.y(), kinematicInfo.velocity.x());
+        else
+            orientation += kinematicInfo.rotation * time;
 
         assert !Double.isNaN(position.x());
         assert !Double.isNaN(position.y());

@@ -1,83 +1,51 @@
 package movement;
 
-import movement.steering.SteeringBehavior;
 import movement.steering.SteeringInfo;
-import org.newdawn.slick.GameContainer;
-import org.newdawn.slick.state.StateBasedGame;
+import math.geom2d.Vector2D;
 
 import java.awt.geom.Rectangle2D;
 
-public class MovingEntity extends BasicGameEntity
+/**
+ * A physical body that moves inside a rectangular area. It holds physics state only;
+ * drawing is done separately by the renderer, so the simulation can also run headless.
+ */
+public class MovingEntity
 {
-
-
-    private double MaxVelocity = 1;
-    private double MaxRotation = 0.1;
-    protected static final double TIME_COEFFICIENT = 0.03;
+    protected StaticInfo staticInfo;
     protected KinematicInfo kinematicInfo;
-    Rectangle2D bounds;
-
-
-
-    protected SteeringBehavior steeringBehavior;
+    protected Rectangle2D bounds;
     protected CollisionHandler collisionHandler;
 
 
-
-
-    public MovingEntity(Renderable shape, StaticInfo staticInfo, KinematicInfo kinematicInfo, Rectangle2D bounds) {
-        super(shape, staticInfo);
+    public MovingEntity(StaticInfo staticInfo, KinematicInfo kinematicInfo, Rectangle2D bounds) {
+        this.staticInfo = staticInfo;
         this.kinematicInfo = kinematicInfo;
         this.bounds = bounds;
     }
 
-    protected void setMaxVelocity(double maxVelocity)
-    {
-        MaxVelocity = maxVelocity;
+    /** Advances the entity by one step of length {@code time} using the given steering. */
+    protected void integrate(SteeringInfo steeringInfo, double time, double maxVelocity, double maxRotation) {
+        kinematicInfo.update(steeringInfo, time, maxVelocity, maxRotation);
+        staticInfo.update(kinematicInfo, time);
+
+        if (collisionHandler != null)
+            collisionHandler.handle(this);
     }
-
-    void setMaxRotation(double maxRotation)
-    {
-        MaxRotation = maxRotation;
-    }
-
-    @Override
-    public void update(GameContainer gameContainer, StateBasedGame stateBasedGame, int i) {
-        super.update(gameContainer, stateBasedGame, i);
-
-        SteeringInfo steeringInfo = (steeringBehavior != null) ?
-                                    steeringBehavior.getSteering(staticInfo,kinematicInfo):SteeringInfo.getNoSteering();
-
-
-        kinematicInfo.update(steeringInfo,i*TIME_COEFFICIENT,MaxVelocity,MaxRotation);
-
-
-        staticInfo.update(kinematicInfo,steeringInfo,i* TIME_COEFFICIENT);
-
-        if (collisionHandler!=null)
-             collisionHandler.handle(this);
-    }
-
-    public SteeringBehavior getSteeringBehavior() {
-        return steeringBehavior;
-    }
-
-    public void setSteeringBehavior(SteeringBehavior steeringBehavior) {
-        this.steeringBehavior = steeringBehavior;
-    }
-
 
     public void setCollisionHandler(CollisionHandler collisionHandler)
     {
         this.collisionHandler = collisionHandler;
     }
 
-
-    public void setBounds(Rectangle2D bounds) {
-        this.bounds = bounds;
+    public Vector2D getPosition() {
+        return staticInfo.getPosition().clone();
     }
 
-    public KinematicInfo getKinematicInfo() {
-        return kinematicInfo;
+    public Vector2D getVelocity() {
+        return kinematicInfo.getVelocity().clone();
+    }
+
+    public double getOrientation() {
+        return staticInfo.getOrientation();
     }
 }

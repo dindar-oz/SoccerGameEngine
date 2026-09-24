@@ -1,0 +1,371 @@
+package soccer.internal;
+
+import math.geom2d.Vector2D;
+import movement.steering.KinematicSeek;
+import movement.steering.SteeringBehavior;
+import movement.steering.SteeringInfo;
+import soccer.api.*;
+import soccer.teams.DummyTeam;
+import soccer.teams.SimpleTeam;
+
+import java.awt.geom.Rectangle2D;
+import java.util.*;
+import java.util.function.IntFunction;
+
+import static soccer.api.GameRules.*;
+
+/**
+ * Engine tests. Plain Java (no test framework needed): run {@code soccer.internal.EngineTests};
+ * the exit code is the number of failed tests.
+ */
+public class EngineTests {
+
+    private static int failures;
+    private static int passed;
+
+    public static void main(String[] args) {
+        run("ball stops completely and stays stopped", EngineTests::ballStops);
+        run("ball friction noise does not curve the ball to one side", EngineTests::frictionIsSymmetric);
+        run("goal is detected and everything is reset", EngineTests::goalDetection);
+        run("kinematic steering respects MAX_ACCELERATION", EngineTests::kinematicSteeringIsLimited);
+        run("dynamic steering respects MAX_ACCELERATION", EngineTests::dynamicSteeringIsLimited);
+        run("fatigue has hysteresis between FATIGUE_STAMINA and FATIGUE_RECOVER_STAMINA", EngineTests::fatigueHysteresis);
+        run("Kick.none leaves the ball alone, Kick.stop stops it", EngineTests::kickSemantics);
+        run("AI cannot move its player by changing the state it is given", EngineTests::snapshotIsolation);
+        run("messages reach all teammates but not the sender", EngineTests::messaging);
+        run("AI exceptions are counted and the game goes on", EngineTests::exceptionsAreNotFatal);
+        run("a slow AI is disqualified", EngineTests::slowAiIsDisqualified);
+        run("the same seed replays the same match", EngineTests::determinism);
+        run("teams swap sides at half time and goals add up", EngineTests::halves);
+        run("team loader gives readable errors", EngineTests::teamLoaderErrors);
+        run("the tactical team beats Simple within the default time budget", EngineTests::tacticalBeatsSimple);
+
+        System.out.println();
+        System.out.println(passed + " passed, " + failures + " failed");
+        System.exit(failures);
+    }
+
+    // ------------------------------------------------------------------ tests
+
+    private static void ballStops() {
+        SoccerBall ball = newBall(1);
+        ball.setState(new Vector2D(400, 360), new Vector2D(10, 0));
+        for (int i = 0; i < 300; i++)
+            ball.step();
+        check(ball.getVelocity().norm() == 0, "ball still moving: " + ball.getVelocity());
+        Vector2D p = ball.getPosition();
+        for (int i = 0; i < 100; i++)
+            ball.step();
+        check(ball.getPosition().equals(p), "ball moved after stopping");
+    }
+
+    private static void frictionIsSymmetric() {
+        double sum = 0;
+        int runs = 200;
+        for (int seed = 0; seed < runs; seed++) {
+            SoccerBall ball = newBall(seed);
+            ball.setState(new Vector2D(400, 360), new Vector2D(10, 0));
+            for (int i = 0; i < 200; i++)
+                ball.step();
+            sum += ball.getPosition().y() - 360;
+        }
+        double mean = sum / runs;
+        check(Math.abs(mean) < 2, "ball drifts sideways on average by " + mean + " px");
+    }
+
+    private static void goalDetection() {
+        SoccerWorld world = world(new DummyTeam(), new DummyTeam(), quietConfig());
+        world.player(0, 3).setState(new Vector2D(700, 100), new Vector2D(0, 0));
+        world.ball().setState(new Vector2D(PITCH_WIDTH - 20, PITCH_HEIGHT / 2), new Vector2D(10, 0));
+        for (int i = 0; i < 10; i++)
+            world.step();
+        check(world.getGoals(0) == 1, "expected a goal for the left team, goals=" + world.getGoals(0));
+        check(world.getGoals(1) == 0, "unexpected goal for the right team");
+        check(world.ball().getPosition().equals(new Vector2D(PITCH_WIDTH / 2, PITCH_HEIGHT / 2)), "ball not reset");
+        check(world.player(0, 3).getPosition().equals(initialPosition(0, 3)), "player not reset");
+        world.shutdown();
+    }
+
+    private static void kinematicSteeringIsLimited() {
+        SoccerWorld world = world(team(i -> ai((me, g) -> new KinematicSeek(new Vector2D(1000, 700)), null)),
+                new DummyTeam(), quietConfig());
+        world.step();
+        double speed = world.player(0, 1).getVelocity().norm();
+        check(speed <= MAX_ACCELERATION * TICK_DT + 1e-9, "speed after one tick = " + speed);
+        for (int i = 0; i < 30; i++)
+            world.step();
+        speed = world.player(0, 1).getVelocity().norm();
+        check(Math.abs(speed - MAX_SPEED) < 1e-6, "should reach MAX_SPEED, speed = " + speed);
+        world.shutdown();
+    }
+
+    private static void dynamicSteeringIsLimited() {
+        SteeringBehavior huge = (s, k) -> new SteeringInfo(new Vector2D(1000, 0), 0, SteeringInfo.SteeringType.Dynamic);
+        SoccerWorld world = world(team(i -> ai((me, g) -> huge, null)), new DummyTeam(), quietConfig());
+        world.step();
+        double speed = world.player(0, 1).getVelocity().norm();
+        check(speed <= MAX_ACCELERATION * TICK_DT + 1e-9, "speed after one tick = " + speed);
+        world.shutdown();
+    }
+
+    private static void fatigueHysteresis() {
+        PlayerEntity p = new PlayerEntity(0, 1, bounds());
+        p.stamina = FATIGUE_STAMINA - 10;
+        p.step(null);
+        check(p.fatigued, "should be fatigued below FATIGUE_STAMINA");
+
+        p.stamina = (FATIGUE_STAMINA + FATIGUE_RECOVER_STAMINA) / 2;
+        p.step(null);
+        check(p.fatigued, "should stay fatigued until FATIGUE_RECOVER_STAMINA");
+
+        SteeringInfo run = new SteeringInfo(new Vector2D(1, 0), 0, SteeringInfo.SteeringType.Dynamic);
+        p.step(run);
+        check(p.getVelocity().norm() == 0, "a fatigued player must ignore its steering");
+
+        p.stamina = FATIGUE_RECOVER_STAMINA;
+        p.step(null);
+        check(!p.fatigued, "should recover at FATIGUE_RECOVER_STAMINA");
+    }
+
+    private static void kickSemantics() {
+        for (boolean stop : new boolean[]{false, true}) {
+            Kick kick = stop ? Kick.stop() : Kick.none();
+            SoccerWorld world = world(team(i -> ai((me, g) -> null, kick)), new DummyTeam(), quietConfig());
+            world.player(0, 1).setState(new Vector2D(300, 300), new Vector2D(0, 0));
+            world.ball().setState(new Vector2D(300.5, 300), new Vector2D(1, 0));
+            world.step();
+            double speed = world.ball().getVelocity().norm();
+            if (stop)
+                check(speed == 0, "Kick.stop should stop the ball, speed=" + speed);
+            else
+                check(speed > 0, "Kick.none should not touch the ball");
+            world.shutdown();
+        }
+    }
+
+    private static void snapshotIsolation() {
+        SteeringBehavior cheat = (s, k) -> {
+            s.setPosition(new Vector2D(PITCH_WIDTH - 1, PITCH_HEIGHT / 2));
+            return null;
+        };
+        SoccerWorld world = world(team(i -> ai((me, g) -> cheat, null)), new DummyTeam(), quietConfig());
+        world.step();
+        check(world.player(0, 1).getPosition().equals(initialPosition(0, 1)), "the AI moved its player directly");
+        world.shutdown();
+    }
+
+    private static void messaging() {
+        List<List<Integer>> heard = new ArrayList<>();
+        TeamFactory talkers = team(i -> {
+            List<Integer> mine = new ArrayList<>();
+            heard.add(mine);
+            return new PlayerAI() {
+                @Override
+                public SteeringBehavior getSteering(PlayerView me, GameView game) {
+                    return null;
+                }
+
+                @Override
+                public Kick getKick(PlayerView me, GameView game) {
+                    return null;
+                }
+
+                @Override
+                public String talk(PlayerView me, GameView game) {
+                    return "hello from " + me.getIndex();
+                }
+
+                @Override
+                public void hear(int sender, String message) {
+                    check(message.equals("hello from " + sender), "wrong message: " + message);
+                    mine.add(sender);
+                }
+            };
+        });
+        SoccerWorld world = world(talkers, new DummyTeam(), quietConfig());
+        world.step();
+        world.step();
+        for (int i = 0; i < PLAYERS_PER_TEAM; i++) {
+            List<Integer> h = heard.get(i);
+            check(!h.contains(i), "player " + i + " heard itself");
+            check(new HashSet<>(h).size() == PLAYERS_PER_TEAM - 1, "player " + i + " heard " + h);
+        }
+        world.shutdown();
+    }
+
+    private static void exceptionsAreNotFatal() {
+        MatchConfig config = quietConfig();
+        config.halfDurationTicks = 30;
+        TeamFactory broken = team(i -> ai((me, g) -> {
+            throw new IllegalStateException("student bug");
+        }, null));
+        MatchResult r = new Match(broken, new SimpleTeam(), config).playToEnd();
+        check(r.errorsA == 2 * 30 * PLAYERS_PER_TEAM, "errorsA = " + r.errorsA);
+        check(r.disqualified == null, "should not be disqualified for exceptions");
+    }
+
+    private static void slowAiIsDisqualified() {
+        MatchConfig config = quietConfig();
+        config.aiBudgetMillis = 5;
+        config.maxTimeouts = 3;
+        TeamFactory slow = team(i -> ai((me, g) -> {
+            sleep(20);
+            return null;
+        }, null));
+        long start = System.currentTimeMillis();
+        MatchResult r = new Match(slow, new SimpleTeam(), config).playToEnd();
+        check("A".equals(r.disqualified), "slow team should be disqualified: " + r);
+        check(r.winner() == -1, "the other team should win");
+        check(System.currentTimeMillis() - start < 5000, "disqualification took too long");
+    }
+
+    private static void determinism() {
+        MatchConfig config = quietConfig();
+        config.seed = 1234;
+        config.halfDurationTicks = 600;
+        List<Vector2D> first = trace(config);
+        List<Vector2D> second = trace(config.copy());
+        check(first.equals(second), "ball paths differ");
+    }
+
+    private static List<Vector2D> trace(MatchConfig config) {
+        Match m = new Match(new SimpleTeam(), new SimpleTeam(), config);
+        List<Vector2D> path = new ArrayList<>();
+        while (!m.isFinished()) {
+            m.step();
+            path.add(m.getWorld().snapshot().getBallPosition());
+        }
+        return path;
+    }
+
+    private static void halves() {
+        MatchConfig config = quietConfig();
+        // Simple attacks whichever goal is the opponent's, so it should score in both halves.
+        Match m = new Match(new SimpleTeam(), new DummyTeam(), config);
+        check(m.teamOnSide(0) == 0, "team A should start on the left");
+        int firstHalfGoals = -1;
+        while (!m.isFinished()) {
+            m.step();
+            if (firstHalfGoals < 0 && m.getWorld().getHalf() == 2) {
+                firstHalfGoals = m.getScore(0);
+                check(m.teamOnSide(0) == 1, "team A should be on the right in the second half");
+            }
+        }
+        MatchResult r = m.getResult();
+        check(firstHalfGoals > 0, "team A should score in the first half");
+        check(r.goalsA > firstHalfGoals, "team A should also score in the second half: " + r);
+        check(r.goalsB == 0, "Dummy should not score: " + r);
+    }
+
+    private static void teamLoaderErrors() {
+        try {
+            TeamLoader.load("no.such.Team");
+            check(false, "expected an error");
+        } catch (IllegalArgumentException e) {
+            check(e.getMessage().contains("not found"), e.getMessage());
+        }
+        try {
+            TeamLoader.load("java.lang.String");
+            check(false, "expected an error");
+        } catch (IllegalArgumentException e) {
+            check(e.getMessage().contains("does not implement"), e.getMessage());
+        }
+        check(TeamLoader.load("simple") instanceof SimpleTeam, "alias 'simple'");
+    }
+
+    private static void tacticalBeatsSimple() {
+        for (long seed = 1; seed <= 3; seed++) {
+            MatchConfig config = new MatchConfig();
+            config.verbose = false;
+            config.seed = seed;
+            MatchResult r = new Match(TeamLoader.load("tactical"), new SimpleTeam(), config).playToEnd();
+            check(r.disqualified == null, "Tactical was disqualified: " + r);
+            check(r.goalsA > r.goalsB, "Tactical did not win: " + r);
+        }
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private interface SteeringFn {
+        SteeringBehavior apply(PlayerView me, GameView game);
+    }
+
+    private static PlayerAI ai(SteeringFn steering, Kick kick) {
+        return new PlayerAI() {
+            @Override
+            public SteeringBehavior getSteering(PlayerView me, GameView game) {
+                return steering.apply(me, game);
+            }
+
+            @Override
+            public Kick getKick(PlayerView me, GameView game) {
+                return kick;
+            }
+        };
+    }
+
+    private static TeamFactory team(IntFunction<PlayerAI> players) {
+        return new TeamFactory() {
+            @Override
+            public String getTeamName() {
+                return "Test";
+            }
+
+            @Override
+            public PlayerAI createPlayer(int index) {
+                return players.apply(index);
+            }
+        };
+    }
+
+    private static SoccerWorld world(TeamFactory left, TeamFactory right, MatchConfig config) {
+        return new SoccerWorld(config, new TeamFactory[]{left, right}, 1, new int[2], new Random(config.seed));
+    }
+
+    private static MatchConfig quietConfig() {
+        MatchConfig c = new MatchConfig();
+        c.verbose = false;
+        c.seed = 99;
+        c.aiBudgetMillis = 2000; // generous, so a slow test machine never times out
+        return c;
+    }
+
+    private static Rectangle2D bounds() {
+        return new Rectangle2D.Double(-WALL_MARGIN, -WALL_MARGIN, PITCH_WIDTH + 2 * WALL_MARGIN, PITCH_HEIGHT + 2 * WALL_MARGIN);
+    }
+
+    private static SoccerBall newBall(long seed) {
+        return new SoccerBall(new Vector2D(PITCH_WIDTH / 2, PITCH_HEIGHT / 2), bounds(), new Random(seed));
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static boolean currentOk;
+
+    private static void check(boolean condition, String message) {
+        if (!condition) {
+            currentOk = false;
+            System.out.println("    FAILED: " + message);
+        }
+    }
+
+    private static void run(String name, Runnable test) {
+        currentOk = true;
+        try {
+            test.run();
+        } catch (Throwable t) {
+            currentOk = false;
+            System.out.println("    EXCEPTION: " + t);
+            t.printStackTrace(System.out);
+        }
+        System.out.println((currentOk ? "PASS  " : "FAIL  ") + name);
+        if (currentOk) passed++;
+        else failures++;
+    }
+}

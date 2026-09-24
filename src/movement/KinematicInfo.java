@@ -18,6 +18,11 @@ public class KinematicInfo {
         return new KinematicInfo(new Vector2D(0,0),0);
     }
 
+    /** Returns an independent copy; changing the copy never affects the original. */
+    public KinematicInfo copy() {
+        return new KinematicInfo(velocity.clone(), rotation);
+    }
+
     public void update(SteeringInfo steeringInfo, double time, double maxVelocity, double maxRotation) {
         if (steeringInfo.steeringType == SteeringInfo.SteeringType.Dynamic) {
             velocity = velocity.plus(steeringInfo.linear.times(time));

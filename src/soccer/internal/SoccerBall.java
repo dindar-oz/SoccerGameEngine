@@ -1,48 +1,66 @@
 package soccer.internal;
 
 
-
-import movement.*;
+import math.geom2d.Vector2D;
+import movement.KinematicInfo;
+import movement.MovingEntity;
+import movement.SimpleCollision;
+import movement.StaticInfo;
 import movement.steering.Friction;
 import movement.steering.SteeringInfo;
-import math.geom2d.Vector2D;
-import org.newdawn.slick.Color;
 
 import java.awt.geom.Rectangle2D;
+import java.util.Random;
 
-import static soccer.internal.SoccerGame.*;
+import static soccer.api.GameRules.*;
 
-public class SoccerBall extends MovingEntity implements GoalListener {
-    public static final Color BallColor = Color.black;
-    public static final double MinBallSpeed = 0.0001; // After this speed
+final class SoccerBall extends MovingEntity {
 
+    private final Vector2D initialPosition;
+    private final Friction friction;
 
-    Vector2D initialPosition;
-
-    public SoccerBall( Vector2D initialPosition, Rectangle2D bounds) {
-        super(new Ball(BallColor,BallRadius), new StaticInfo(initialPosition,0), KinematicInfo.Zero(), bounds);
-        setCollisionHandler(new SimpleCollision(BallRadius));
-        setSteeringBehavior(new Friction(FrictionCoefficient));
-        this.initialPosition= initialPosition;
-        setMaxVelocity(SoccerGame.MaxBallSpeed);
+    SoccerBall(Vector2D initialPosition, Rectangle2D bounds, Random rng) {
+        super(new StaticInfo(initialPosition.clone(), 0), KinematicInfo.Zero(), bounds);
+        setCollisionHandler(new SimpleCollision(BALL_RADIUS));
+        this.friction = new Friction(BALL_FRICTION, rng);
+        this.initialPosition = initialPosition;
     }
 
-    public Vector2D getPosition() {
-        return staticInfo.getPosition().clone();
+    void step() {
+        Vector2D before = kinematicInfo.getVelocity();
+        SteeringInfo steering = friction.getSteering(staticInfo, kinematicInfo);
+        kinematicInfo.update(steering, TICK_DT, MAX_BALL_SPEED, MAX_ROTATION);
+
+        // Friction slows the ball down but must never push it backwards: stop it instead.
+        Vector2D after = kinematicInfo.getVelocity();
+        if (after.norm() < MIN_BALL_SPEED || after.dot(before) <= 0)
+            kinematicInfo = KinematicInfo.Zero();
+
+        staticInfo.update(kinematicInfo, TICK_DT);
+        collisionHandler.handle(this);
     }
 
-    void setKinematic(SteeringInfo steeringInfo)
-    {
-        if (steeringInfo.linear.norm()<MinBallSpeed)
-            kinematicInfo = new KinematicInfo(new Vector2D(0,0),0);
-        else if (steeringInfo.linear.norm()>SoccerGame.MaxBallSpeed)
-            kinematicInfo = new KinematicInfo(steeringInfo.linear.normalize().times(SoccerGame.MaxBallSpeed),0);
-        else kinematicInfo = new KinematicInfo(steeringInfo.linear.clone(),0);
+    void kick(Vector2D velocity) {
+        if (velocity == null || Double.isNaN(velocity.x()) || Double.isNaN(velocity.y())
+                || Double.isInfinite(velocity.x()) || Double.isInfinite(velocity.y()))
+            return;
+        double speed = velocity.norm();
+        if (speed < MIN_BALL_SPEED)
+            kinematicInfo = KinematicInfo.Zero();
+        else if (speed > MAX_BALL_SPEED)
+            kinematicInfo = new KinematicInfo(velocity.times(MAX_BALL_SPEED / speed), 0);
+        else
+            kinematicInfo = new KinematicInfo(velocity.clone(), 0);
     }
 
-    @Override
-    public void goalScored(int team) {
+    void resetToKickOff() {
         staticInfo.setPosition(initialPosition.clone());
         kinematicInfo = KinematicInfo.Zero();
+    }
+
+    // Test hook.
+    void setState(Vector2D position, Vector2D velocity) {
+        staticInfo.setPosition(position);
+        kinematicInfo = new KinematicInfo(velocity, 0);
     }
 }

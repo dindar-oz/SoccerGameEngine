@@ -2,6 +2,7 @@ package movement;
 
 import math.geom2d.Vector2D;
 
+/** Bounces an entity off the walls of its bounds and keeps it inside them. */
 public class SimpleCollision implements CollisionHandler{
     double radius;
 
@@ -15,26 +16,30 @@ public class SimpleCollision implements CollisionHandler{
 
         KinematicInfo kinematic = movingEntity.kinematicInfo;
         StaticInfo staticInfo = movingEntity.staticInfo;
+        double minX = movingEntity.bounds.getMinX() + radius;
+        double maxX = movingEntity.bounds.getMaxX() - radius;
+        double minY = movingEntity.bounds.getMinY() + radius;
+        double maxY = movingEntity.bounds.getMaxY() - radius;
 
-        if (staticInfo.position.x()+radius >movingEntity.bounds.getMaxX() && kinematic.velocity.x()>0)
-        {
-            kinematic.velocity = new Vector2D(-kinematic.velocity.x(),kinematic.velocity.y());
-            staticInfo.setOrientation(Math.atan2(kinematic.velocity.y(),kinematic.velocity.x()));
+        double x = staticInfo.position.x();
+        double y = staticInfo.position.y();
+        double vx = kinematic.velocity.x();
+        double vy = kinematic.velocity.y();
+
+        if ((x > maxX && vx > 0) || (x < minX && vx < 0))
+            vx = -vx;
+        if ((y > maxY && vy > 0) || (y < minY && vy < 0))
+            vy = -vy;
+
+        if (vx != kinematic.velocity.x() || vy != kinematic.velocity.y()) {
+            kinematic.velocity = new Vector2D(vx, vy);
+            staticInfo.setOrientation(Math.atan2(vy, vx));
         }
-        if (staticInfo.position.x()-radius <movingEntity.bounds.getMinX() && kinematic.velocity.x()<0)
-        {
-            kinematic.velocity = new Vector2D(-kinematic.velocity.x(),kinematic.velocity.y());
-            staticInfo.setOrientation(Math.atan2(kinematic.velocity.y(),kinematic.velocity.x()));
-        }
-        if (staticInfo.position.y()+radius >movingEntity.bounds.getMaxY() && kinematic.velocity.y()>0)
-        {
-            kinematic.velocity = new Vector2D(kinematic.velocity.x(),-kinematic.velocity.y());
-            staticInfo.setOrientation(Math.atan2(kinematic.velocity.y(),kinematic.velocity.x()));
-        }
-        if (staticInfo.position.y()-radius <movingEntity.bounds.getMinY() && kinematic.velocity.y()<0)
-        {
-            kinematic.velocity = new Vector2D(kinematic.velocity.x(),-kinematic.velocity.y());
-            staticInfo.setOrientation(Math.atan2(kinematic.velocity.y(),kinematic.velocity.x()));
-        }
+
+        // Without clamping, a large step could leave the entity outside the walls.
+        double clampedX = Math.max(minX, Math.min(maxX, x));
+        double clampedY = Math.max(minY, Math.min(maxY, y));
+        if (clampedX != x || clampedY != y)
+            staticInfo.position = new Vector2D(clampedX, clampedY);
     }
 }
