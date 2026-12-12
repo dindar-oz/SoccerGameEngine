@@ -20,6 +20,8 @@ final class Options {
     boolean seedGiven;
     int rounds = 1;
     String outFile;
+    /** CSV file to record a human player's game to, or null (the default) for no recording. */
+    String recordFile;
 
     static final String COMMON_HELP =
             "  --seed N           random seed (a match with the same seed and teams can be replayed)\n"
@@ -56,6 +58,9 @@ final class Options {
                     break;
                 case "--out":
                     o.outFile = value(args, ++i, a);
+                    break;
+                case "--record":
+                    o.recordFile = value(args, ++i, a);
                     break;
                 case "--quiet":
                     o.config.verbose = false;

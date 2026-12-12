@@ -1,6 +1,6 @@
 package soccer.teams.tactical;
 
-import math.geom2d.Vector2D;
+import live.util.Vector2D;
 import soccer.api.GameView;
 import soccer.api.Kick;
 import soccer.api.PlayerView;
@@ -17,7 +17,7 @@ import static soccer.api.GameRules.*;
  */
 final class KickPlanner {
     private static final int HORIZON = 160;
-    private static final double[] SPEEDS = {3.5, 6, 9, 12, MAX_BALL_SPEED};
+    private static final double[] SPEEDS = {105, 180, 270, 360, MAX_BALL_SPEED};
     private static final int ANGLE_STEP_DEG = 15;
     private static final int MAX_ANGLE_DEG = 165;
     /** The kicker needs a few ticks before it can touch the ball again. */
@@ -63,10 +63,10 @@ final class KickPlanner {
             if (i == me.getIndex())
                 continue;
             Vector2D to = game.getPlayer(team, i).getPosition().minus(ball);
-            double d = to.norm();
+            double d = to.length();
             if (d < 1)
                 continue;
-            double speed = Math.min(MAX_BALL_SPEED, Math.sqrt(2 * BALL_FRICTION * d) + 1);
+            double speed = Math.min(MAX_BALL_SPEED, Math.sqrt(2 * BALL_FRICTION * d) + 30);
             candidates.add(to.normalize().times(speed));
             labels.add("pass to " + i);
         }
@@ -77,7 +77,7 @@ final class KickPlanner {
             double a = forward + Math.toRadians(deg);
             for (double s : SPEEDS) {
                 candidates.add(new Vector2D(Math.cos(a) * s, Math.sin(a) * s));
-                labels.add(s < 5 ? "dribble" : "kick");
+                labels.add(s < 150 ? "dribble" : "kick");
             }
         }
 

@@ -1,9 +1,10 @@
 package soccer.internal;
 
-import movement.KinematicInfo;
-import movement.StaticInfo;
-import movement.steering.SteeringBehavior;
-import movement.steering.SteeringInfo;
+import live.movement.behavior.KinematicBehavior;
+import live.movement.behavior.MovementBehavior;
+import live.movement.behavior.SteeringBehavior;
+import live.movement.core.KinematicSteeringOutput;
+import live.movement.core.SteeringOutput;
 import soccer.api.GameRules;
 import soccer.api.GameView;
 import soccer.api.Kick;
@@ -26,28 +27,21 @@ import java.util.concurrent.*;
  */
 final class TeamController {
 
-    /** What the game thread gives the AI thread for one player. */
-    static final class PlayerInput {
-        final PlayerView view;
-        final StaticInfo staticInfo;
-        final KinematicInfo kinematicInfo;
-
-        PlayerInput(PlayerView view, StaticInfo staticInfo, KinematicInfo kinematicInfo) {
-            this.view = view;
-            this.staticInfo = staticInfo;
-            this.kinematicInfo = kinematicInfo;
-        }
-    }
-
-    /** The decisions of all players of the team for one tick. */
+    /**
+     * The decisions of all players of the team for one tick. A player's movement is in
+     * {@code steering} (from a SteeringBehavior) or in {@code kinematic} (from a KinematicBehavior);
+     * both are null if it asked for nothing.
+     */
     static final class Decision {
-        final SteeringInfo[] steering;
+        final SteeringOutput[] steering;
+        final KinematicSteeringOutput[] kinematic;
         final Kick[] kicks;
         final List<Message> messages = new ArrayList<>();
         List<DebugShape> debugShapes = Collections.emptyList();
 
         Decision(int players) {
-            steering = new SteeringInfo[players];
+            steering = new SteeringOutput[players];
+            kinematic = new KinematicSteeringOutput[players];
             kicks = new Kick[players];
         }
     }
@@ -91,11 +85,11 @@ final class TeamController {
     }
 
     /** Calls {@code init} on every player. */
-    void init(GameView game, PlayerInput[] inputs) {
+    void init(GameView game, PlayerView[] views) {
         Future<?> task = executor.submit(() -> {
             for (int i = 0; i < ais.length; i++) {
                 try {
-                    ais[i].init(inputs[i].view, game);
+                    ais[i].init(views[i], game);
                 } catch (Throwable t) {
                     reportError(i, "init", t);
                 }
@@ -115,7 +109,7 @@ final class TeamController {
     }
 
     /** Asks every player for its decisions for this tick. Never takes much longer than the budget. */
-    Decision decide(GameView game, PlayerInput[] inputs) {
+    Decision decide(GameView game, PlayerView[] views) {
         if (disqualified)
             return new Decision(ais.length);
 
@@ -127,7 +121,7 @@ final class TeamController {
 
         List<Message> messages = inbox;
         inbox = new ArrayList<>();
-        Future<Decision> task = executor.submit(() -> compute(game, inputs, messages));
+        Future<Decision> task = executor.submit(() -> compute(game, views, messages));
         try {
             Decision d = task.get(config.aiBudgetMillis, TimeUnit.MILLISECONDS);
             inbox = d.messages;
@@ -145,13 +139,13 @@ final class TeamController {
     }
 
     /** Runs on the AI thread. */
-    private Decision compute(GameView game, PlayerInput[] inputs, List<Message> messages) {
+    private Decision compute(GameView game, PlayerView[] views, List<Message> messages) {
         Decision d = new Decision(ais.length);
         DebugShape.Recorder recorder = config.debugDraw ? new DebugShape.Recorder() : null;
 
         for (int i = 0; i < ais.length; i++) {
             PlayerAI ai = ais[i];
-            PlayerInput in = inputs[i];
+            PlayerView me = views[i];
 
             for (Message m : messages) {
                 if (m.sender == i)
@@ -164,24 +158,27 @@ final class TeamController {
             }
 
             try {
-                SteeringBehavior behavior = ai.getSteering(in.view, game);
-                if (behavior != null) {
-                    SteeringInfo s = behavior.getSteering(in.staticInfo, in.kinematicInfo);
-                    if (s != null)
-                        d.steering[i] = new SteeringInfo(s.linear, s.angular, s.steeringType);
-                }
+                MovementBehavior behavior = ai.getBehavior(me, game);
+                // The player is passed as its read-only view, so a behaviour cannot move it directly.
+                if (behavior instanceof SteeringBehavior steering)
+                    d.steering[i] = steering.getSteering(me);
+                else if (behavior instanceof KinematicBehavior kinematic)
+                    d.kinematic[i] = kinematic.getSteering(me);
+                else if (behavior != null)
+                    throw new IllegalArgumentException(behavior.getClass().getName()
+                            + " must implement SteeringBehavior or KinematicBehavior");
             } catch (Throwable t) {
-                reportError(i, "getSteering", t);
+                reportError(i, "getBehavior", t);
             }
 
             try {
-                d.kicks[i] = ai.getKick(in.view, game);
+                d.kicks[i] = ai.getKick(me, game);
             } catch (Throwable t) {
                 reportError(i, "getKick", t);
             }
 
             try {
-                String text = ai.talk(in.view, game);
+                String text = ai.talk(me, game);
                 if (text != null && !text.isEmpty()) {
                     if (text.length() > GameRules.MAX_MESSAGE_LENGTH)
                         text = text.substring(0, GameRules.MAX_MESSAGE_LENGTH);
@@ -193,7 +190,7 @@ final class TeamController {
 
             if (recorder != null) {
                 try {
-                    ai.debugDraw(in.view, game, recorder);
+                    ai.debugDraw(me, game, recorder);
                 } catch (Throwable t) {
                     reportError(i, "debugDraw", t);
                 }

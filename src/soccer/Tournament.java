@@ -36,8 +36,12 @@ public class Tournament {
             options = Options.parse(args);
             if (options.teams.size() < 2)
                 throw new IllegalArgumentException("Give at least two teams");
+            int humans = 0;
             for (String t : options.teams)
-                TeamLoader.load(t); // fail early on a bad name
+                if (TeamLoader.load(t) instanceof soccer.internal.HumanTeam) // fail early on a bad name
+                    humans++;
+            if (humans > 1)
+                throw new IllegalArgumentException("A tournament may have at most one human team.");
         } catch (IllegalArgumentException e) {
             System.err.println(e.getMessage());
             System.err.println(USAGE);

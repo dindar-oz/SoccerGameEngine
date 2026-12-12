@@ -1,7 +1,7 @@
 package soccer.student;
 
 
-import movement.steering.SteeringBehavior;
+import live.movement.behavior.MovementBehavior;
 import soccer.api.*;
 
 import java.awt.Color;
@@ -15,9 +15,12 @@ public class YourAI implements PlayerAI {
     }
 
     @Override
-    public SteeringBehavior getSteering(PlayerView me, GameView game) {
-        // TODO: Returns the steering behavior (movement) of the player
-        //       Currently it always returns no steering (null).
+    public MovementBehavior getBehavior(PlayerView me, GameView game) {
+        // TODO: Return the movement behaviour of the player: a SteeringBehavior or a
+        //       KinematicBehavior of the course framework, e.g.
+        //           return new Seek(Agent.at(game.getBallPosition()), GameRules.MAX_ACCELERATION);
+        //       (imports: live.movement.behavior.steering.Seek, live.movement.core.Agent)
+        //       Currently it returns null: no acceleration.
         return null;
     }
 
@@ -43,7 +46,7 @@ public class YourAI implements PlayerAI {
 
     @Override
     public void debugDraw(PlayerView me, GameView game, DebugGraphics g) {
-        // Example: draw a line from this player to the ball. Press D in the game window to toggle.
+        // Example: draw a line from this player to the ball. Press V in the game window to toggle.
         g.line(me.getPosition(), game.getBallPosition(), Color.WHITE);
     }
 }

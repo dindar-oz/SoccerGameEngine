@@ -1,10 +1,10 @@
 package soccer.teams;
 
-import movement.steering.Seek;
-import movement.steering.SteeringBehavior;
+import live.movement.behavior.MovementBehavior;
+import live.movement.behavior.steering.Pursue;
 import soccer.api.*;
 
-/** Reference team: every player runs to the ball and kicks it at the opponent's goal. */
+/** Reference team: every player pursues the ball and kicks it at the opponent's goal. */
 public class SimpleTeam implements TeamFactory {
 
     @Override
@@ -20,8 +20,8 @@ public class SimpleTeam implements TeamFactory {
     static class SimplePlayerAI implements PlayerAI {
 
         @Override
-        public SteeringBehavior getSteering(PlayerView me, GameView game) {
-            return new Seek(game.getBallPosition());
+        public MovementBehavior getBehavior(PlayerView me, GameView game) {
+            return new Pursue(game.getBall(), GameRules.MAX_ACCELERATION);
         }
 
         @Override

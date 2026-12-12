@@ -1,6 +1,6 @@
 package soccer.teams;
 
-import movement.steering.SteeringBehavior;
+import live.movement.behavior.MovementBehavior;
 import soccer.api.*;
 
 /** Reference team: players stand still and kick the ball at the opponent's goal if it reaches them. */
@@ -15,7 +15,7 @@ public class DummyTeam implements TeamFactory {
     public PlayerAI createPlayer(int index) {
         return new PlayerAI() {
             @Override
-            public SteeringBehavior getSteering(PlayerView me, GameView game) {
+            public MovementBehavior getBehavior(PlayerView me, GameView game) {
                 return null;
             }
 

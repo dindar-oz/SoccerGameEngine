@@ -23,8 +23,12 @@ public final class Match {
 
     private SoccerWorld world;
     private boolean finished;
+    private MatchListener listener = MatchListener.NONE;
 
+    /** @throws IllegalArgumentException if both teams are human teams (only one person can play) */
     public Match(TeamFactory teamA, TeamFactory teamB, MatchConfig config) {
+        if (teamA instanceof HumanTeam && teamB instanceof HumanTeam)
+            throw new IllegalArgumentException(HumanTeam.ONLY_ONE);
         this.teamA = teamA;
         this.teamB = teamB;
         this.config = config;
@@ -46,7 +50,15 @@ public final class Match {
         if (config.verbose)
             System.out.println("--- Half " + half + ": " + bySide[0].getTeamName() + " (left) vs "
                     + bySide[1].getTeamName() + " (right)");
-        return new SoccerWorld(config, bySide, half, prior, rng);
+        SoccerWorld w = new SoccerWorld(config, bySide, half, prior, rng);
+        w.setListener(listener);
+        return w;
+    }
+
+    /** Tells {@code listener} about kicks, goals, half time and full time. */
+    public void setListener(MatchListener listener) {
+        this.listener = listener == null ? MatchListener.NONE : listener;
+        world.setListener(this.listener);
     }
 
     /** Advances the match by one tick; moves on to the second half or ends the match when needed. */
@@ -62,9 +74,11 @@ public final class Match {
             if (config.verbose)
                 System.out.println("HALF TIME: " + teamA.getTeamName() + " " + goals[0] + " - "
                         + goals[1] + " " + teamB.getTeamName());
+            listener.halfTime();
             world = createHalf(2);
         } else {
             finish();
+            listener.fullTime();
         }
     }
 
@@ -110,6 +124,11 @@ public final class Match {
 
     public MatchConfig getConfig() {
         return config;
+    }
+
+    /** Team A (0) or team B (1). */
+    public TeamFactory getTeam(int team) {
+        return team == 0 ? teamA : teamB;
     }
 
     public String getTeamName(int team) {

@@ -1,6 +1,6 @@
 package soccer.api;
 
-import math.geom2d.Vector2D;
+import live.util.Vector2D;
 
 /**
  * What a player does with the ball if it gets the chance to kick it this tick.
@@ -33,7 +33,7 @@ public final class Kick {
     /** Kick the ball from {@code ballPosition} towards {@code target} with the given speed. */
     public static Kick towards(Vector2D ballPosition, Vector2D target, double speed) {
         Vector2D direction = target.minus(ballPosition);
-        if (direction.norm() == 0)
+        if (direction.length() == 0)
             return stop();
         return new Kick(direction.normalize().times(speed));
     }

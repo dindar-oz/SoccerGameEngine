@@ -1,65 +1,75 @@
 package soccer.internal;
 
-import math.geom2d.Vector2D;
-import movement.KinematicInfo;
-import movement.MovingEntity;
-import movement.SimpleCollision;
-import movement.StaticInfo;
-import movement.steering.SteeringBehavior;
-import movement.steering.SteeringInfo;
+import live.movement.core.Kinematic;
+import live.movement.core.KinematicSteeringOutput;
+import live.movement.core.SteeringOutput;
+import live.util.Vector2D;
 import soccer.api.PlayerView;
 
 import java.awt.geom.Rectangle2D;
 
 import static soccer.api.GameRules.*;
 
-/** The physical player on the pitch. It applies the game's limits to whatever its AI asks for. */
-final class PlayerEntity extends MovingEntity {
-    private static final SteeringBehavior FATIGUE_STEERING = new FatigueBehavior();
-
+/**
+ * The physical player on the pitch: a framework {@link Kinematic} moved by the game's rules.
+ * Whatever its AI asks for, the acceleration is limited to MAX_ACCELERATION and the speed to
+ * MAX_SPEED, and a fatigued player only slows down.
+ */
+final class PlayerEntity {
     final int team;
     final int index;
     private final Vector2D initialPosition;
+    private final Walls walls;
+    private final Kinematic kinematic;
     double stamina = MAX_STAMINA;
     boolean fatigued = false;
 
     PlayerEntity(int team, int index, Rectangle2D bounds) {
-        super(new StaticInfo(initialPosition(team, index), 0, StaticInfo.OrientationType.VelocityBased),
-                KinematicInfo.Zero(), bounds);
-        setCollisionHandler(new SimpleCollision(PLAYER_RADIUS));
         this.team = team;
         this.index = index;
         this.initialPosition = initialPosition(team, index);
+        this.walls = new Walls(bounds, false);
+        this.kinematic = new Kinematic(initialPosition);
     }
 
     PlayerView view() {
-        return new PlayerView(team, index, getPosition(), getVelocity(), getOrientation(),
-                stamina, fatigued, initialPosition.clone());
+        return new PlayerView(team, index, kinematic.getPosition(), kinematic.getVelocity(),
+                kinematic.getOrientation(), kinematic.getRotation(), stamina, fatigued, initialPosition);
     }
 
-    StaticInfo staticInfoCopy() {
-        return staticInfo.copy();
+    Vector2D getPosition() {
+        return kinematic.getPosition();
     }
 
-    KinematicInfo kinematicInfoCopy() {
-        return kinematicInfo.copy();
+    Vector2D getVelocity() {
+        return kinematic.getVelocity();
     }
 
-    /** Advances the player by one tick. {@code requested} is the AI's steering (may be null). */
-    void step(SteeringInfo requested) {
+    /**
+     * Advances the player by one tick. The AI asked for {@code steering} (an acceleration) or
+     * {@code kinematicRequest} (a velocity); both may be null.
+     */
+    void step(SteeringOutput steering, KinematicSteeringOutput kinematicRequest) {
         updateStamina();
-        SteeringInfo steering = fatigued
-                ? FATIGUE_STEERING.getSteering(staticInfo, kinematicInfo)
-                : limit(requested);
-        integrate(steering, TICK_DT, MAX_SPEED, MAX_ROTATION);
+        SteeringOutput applied = fatigued ? fatigueSteering() : limit(steering, kinematicRequest);
+        kinematic.update(applied, MAX_SPEED, TICK_DT);
+
+        double rotation = kinematic.getRotation();
+        if (Math.abs(rotation) > MAX_ROTATION)
+            kinematic.setRotation(Math.signum(rotation) * MAX_ROTATION);
+        // A player faces the direction it moves in, as the framework's MovingEntity does by default.
+        if (kinematic.getVelocity().length() > 1e-3)
+            kinematic.setOrientation(kinematic.getVelocity().angle());
+
+        walls.handle(kinematic, PLAYER_RADIUS);
     }
 
     private void updateStamina() {
-        double speed = kinematicInfo.getVelocity().norm();
-        stamina += STAMINA_RECOVERY_PER_TICK;
+        double speed = kinematic.getVelocity().length();
+        double perSecond = STAMINA_RECOVERY;
         if (speed > FATIGUE_SPEED)
-            stamina -= STAMINA_PENALTY * (speed - FATIGUE_SPEED);
-        stamina = Math.max(MIN_STAMINA, Math.min(MAX_STAMINA, stamina));
+            perSecond -= STAMINA_PENALTY * (speed - FATIGUE_SPEED);
+        stamina = Math.max(MIN_STAMINA, Math.min(MAX_STAMINA, stamina + perSecond * TICK_DT));
 
         if (stamina < FATIGUE_STAMINA)
             fatigued = true;
@@ -67,48 +77,51 @@ final class PlayerEntity extends MovingEntity {
             fatigued = false;
     }
 
-    /**
-     * Turns the AI's steering into a dynamic steering that respects {@code MAX_ACCELERATION}.
-     * A Kinematic steering is a requested velocity; it becomes the acceleration needed to reach it.
-     */
-    private SteeringInfo limit(SteeringInfo s) {
-        if (s == null || s.linear == null || s.steeringType == null
-                || !isFinite(s.linear.x()) || !isFinite(s.linear.y()) || !isFinite(s.angular))
-            return SteeringInfo.getNoSteering();
+    /** Brakes with FATIGUE_DECELERATION, but never so hard that the player moves backwards. */
+    private SteeringOutput fatigueSteering() {
+        Vector2D v = kinematic.getVelocity();
+        double speed = v.length();
+        if (speed <= FATIGUE_SPEED)
+            return SteeringOutput.NONE;
+        double braking = Math.min(FATIGUE_DECELERATION, speed / TICK_DT);
+        return SteeringOutput.linear(v.normalize().times(-braking));
+    }
 
+    /**
+     * Turns what the AI asked for into an acceleration that respects MAX_ACCELERATION.
+     * A requested velocity becomes the acceleration needed to reach it in one tick.
+     */
+    private SteeringOutput limit(SteeringOutput s, KinematicSteeringOutput k) {
         Vector2D linear;
         double angular;
-        if (s.steeringType == SteeringInfo.SteeringType.Kinematic) {
-            Vector2D target = clampLength(s.linear, MAX_SPEED);
-            linear = target.minus(kinematicInfo.getVelocity()).times(1 / TICK_DT);
-            double targetRotation = Math.max(-MAX_ROTATION, Math.min(MAX_ROTATION, s.angular));
-            angular = (targetRotation - kinematicInfo.getRotation()) / TICK_DT;
+        if (s != null && s.linear() != null && isFinite(s.linear()) && Double.isFinite(s.angular())) {
+            linear = s.linear();
+            angular = s.angular();
+        } else if (k != null && k.velocity() != null && isFinite(k.velocity()) && Double.isFinite(k.rotation())) {
+            Vector2D target = k.velocity().truncate(MAX_SPEED);
+            linear = target.minus(kinematic.getVelocity()).times(1 / TICK_DT);
+            double targetRotation = Math.max(-MAX_ROTATION, Math.min(MAX_ROTATION, k.rotation()));
+            angular = (targetRotation - kinematic.getRotation()) / TICK_DT;
         } else {
-            linear = s.linear;
-            angular = s.angular;
+            return SteeringOutput.NONE;
         }
-        return new SteeringInfo(clampLength(linear, MAX_ACCELERATION), angular, SteeringInfo.SteeringType.Dynamic);
+        return new SteeringOutput(linear.truncate(MAX_ACCELERATION), angular);
     }
 
-    private static Vector2D clampLength(Vector2D v, double max) {
-        double n = v.norm();
-        return n > max ? v.times(max / n) : v;
-    }
-
-    private static boolean isFinite(double d) {
-        return !Double.isNaN(d) && !Double.isInfinite(d);
+    private static boolean isFinite(Vector2D v) {
+        return Double.isFinite(v.x()) && Double.isFinite(v.y());
     }
 
     void resetToKickOff() {
-        staticInfo.setPosition(initialPosition.clone());
-        kinematicInfo = KinematicInfo.Zero();
+        kinematic.set(new Kinematic(initialPosition));
         stamina = MAX_STAMINA;
         fatigued = false;
     }
 
     // Test hooks.
     void setState(Vector2D position, Vector2D velocity) {
-        staticInfo.setPosition(position);
-        kinematicInfo = new KinematicInfo(velocity, 0);
+        kinematic.setPosition(position);
+        kinematic.setVelocity(velocity);
+        kinematic.setRotation(0);
     }
 }

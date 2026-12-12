@@ -1,6 +1,6 @@
 package soccer.internal;
 
-import math.geom2d.Vector2D;
+import live.util.Vector2D;
 import soccer.api.GameView;
 import soccer.api.Kick;
 import soccer.api.PlayerAI;
@@ -32,6 +32,7 @@ public final class SoccerWorld {
     private final PlayerEntity[][] players = new PlayerEntity[2][PLAYERS_PER_TEAM];
     private final TeamController[] controllers = new TeamController[2];
     private int tick;
+    private MatchListener listener = MatchListener.NONE;
 
     /**
      * @param teams      the team playing on each side
@@ -46,12 +47,17 @@ public final class SoccerWorld {
 
         Rectangle2D bounds = new Rectangle2D.Double(-WALL_MARGIN, -WALL_MARGIN,
                 PITCH_WIDTH + 2 * WALL_MARGIN, PITCH_HEIGHT + 2 * WALL_MARGIN);
+        // Players' centres may go as close to the walls as the ball's centre, so a player can
+        // always get to the ball, also when it lies against a wall or in a corner.
+        double grow = PLAYER_RADIUS - BALL_RADIUS;
+        Rectangle2D playerBounds = new Rectangle2D.Double(bounds.getX() - grow, bounds.getY() - grow,
+                bounds.getWidth() + 2 * grow, bounds.getHeight() + 2 * grow);
         ball = new SoccerBall(new Vector2D(PITCH_WIDTH / 2, PITCH_HEIGHT / 2), bounds, rng);
 
         for (int side = 0; side < 2; side++) {
             PlayerAI[] ais = new PlayerAI[PLAYERS_PER_TEAM];
             for (int i = 0; i < PLAYERS_PER_TEAM; i++) {
-                players[side][i] = new PlayerEntity(side, i, bounds);
+                players[side][i] = new PlayerEntity(side, i, playerBounds);
                 ais[i] = createPlayer(teams[side], i);
             }
             controllers[side] = new TeamController(teams[side].getTeamName(), ais, config);
@@ -59,7 +65,7 @@ public final class SoccerWorld {
 
         GameView view = snapshot();
         for (int side = 0; side < 2; side++)
-            controllers[side].init(view, inputs(side));
+            controllers[side].init(view, inputs(view, side));
     }
 
     private static PlayerAI createPlayer(TeamFactory team, int index) {
@@ -82,11 +88,11 @@ public final class SoccerWorld {
         GameView view = snapshot();
         TeamController.Decision[] decisions = new TeamController.Decision[2];
         for (int side = 0; side < 2; side++)
-            decisions[side] = controllers[side].decide(view, inputs(side));
+            decisions[side] = controllers[side].decide(view, inputs(view, side));
 
         for (int side = 0; side < 2; side++)
             for (int i = 0; i < PLAYERS_PER_TEAM; i++)
-                players[side][i].step(decisions[side].steering[i]);
+                players[side][i].step(decisions[side].steering[i], decisions[side].kinematic[i]);
 
         resolveKicks(decisions);
         ball.step();
@@ -103,7 +109,7 @@ public final class SoccerWorld {
                 Kick kick = decisions[side].kicks[i];
                 PlayerEntity p = players[side][i];
                 if (kick != null && !kick.isNone()
-                        && p.getPosition().minus(ballPosition).norm() < KICK_DISTANCE) {
+                        && p.getPosition().minus(ballPosition).length() < KICK_DISTANCE) {
                     kickers.add(p);
                     kicks.add(kick);
                 }
@@ -113,9 +119,9 @@ public final class SoccerWorld {
             return;
 
         int chosen = rng.nextInt(kickers.size());
-        double speed = kickers.get(chosen).getVelocity().norm();
-        if (rng.nextDouble() <= kickProbability(speed))
-            ball.kick(kicks.get(chosen).getVelocity());
+        double speed = kickers.get(chosen).getVelocity().length();
+        if (rng.nextDouble() <= kickProbability(speed) && ball.kick(kicks.get(chosen).getVelocity()))
+            listener.kick(ball.getVelocity().length());
     }
 
     private void checkGoal() {
@@ -130,6 +136,7 @@ public final class SoccerWorld {
 
     private void goalScored(int side) {
         goals[side]++;
+        listener.goal(side);
         if (config.verbose)
             System.out.println("GOAL! " + controllers[side].getTeamName() + "  (" + scoreText() + ")");
         ball.resetToKickOff();
@@ -154,13 +161,16 @@ public final class SoccerWorld {
                 config.halfDurationTicks);
     }
 
-    private TeamController.PlayerInput[] inputs(int side) {
-        TeamController.PlayerInput[] in = new TeamController.PlayerInput[PLAYERS_PER_TEAM];
-        for (int i = 0; i < PLAYERS_PER_TEAM; i++) {
-            PlayerEntity p = players[side][i];
-            in[i] = new TeamController.PlayerInput(p.view(), p.staticInfoCopy(), p.kinematicInfoCopy());
-        }
+    /** The players of one side, as their AIs see them (the same objects as in {@code view}). */
+    private static PlayerView[] inputs(GameView view, int side) {
+        PlayerView[] in = new PlayerView[PLAYERS_PER_TEAM];
+        for (int i = 0; i < PLAYERS_PER_TEAM; i++)
+            in[i] = view.getPlayer(side, i);
         return in;
+    }
+
+    void setListener(MatchListener listener) {
+        this.listener = listener == null ? MatchListener.NONE : listener;
     }
 
     public boolean isFinished() {

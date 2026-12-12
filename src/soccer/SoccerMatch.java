@@ -2,6 +2,7 @@ package soccer;
 
 
 import soccer.api.TeamFactory;
+import soccer.internal.HumanTeam;
 import soccer.internal.Match;
 import soccer.internal.MatchResult;
 import soccer.internal.SoccerApp;
@@ -14,6 +15,7 @@ public class SoccerMatch {
             "Usage: SoccerMatch [options] [teamA] [teamB]\n"
                     + "  (default teams: simple yourteam)\n"
                     + "  --headless         no window; play as fast as possible\n"
+                    + "  --record FILE      with a human:<team>, append what the person sees and does every tick to a CSV file\n"
                     + Options.COMMON_HELP;
 
     public static void main(String[] args) throws Exception {
@@ -36,11 +38,26 @@ public class SoccerMatch {
         }
 
         options.config.debugDraw = !options.headless;
+        HumanTeam recorded = null;
+        if (options.recordFile != null) {
+            recorded = teamA instanceof HumanTeam h ? h : teamB instanceof HumanTeam h ? h : null;
+            if (recorded == null || options.headless) {
+                System.out.println("--record needs a human team (human:<team>) and a window; nothing is recorded.");
+                recorded = null;
+            } else {
+                recorded.startRecording(new java.io.File(options.recordFile));
+            }
+        }
         Match match = new Match(teamA, teamB, options.config);
-        if (options.headless)
-            match.playToEnd();
-        else
-            SoccerApp.run(match);
+        try {
+            if (options.headless)
+                match.playToEnd();
+            else
+                SoccerApp.run(match);
+        } finally {
+            if (recorded != null)
+                recorded.stopRecording();
+        }
 
         MatchResult result = match.getResult();
         System.out.println(result);

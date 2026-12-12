@@ -5,7 +5,11 @@ import soccer.api.TeamFactory;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Creates a {@link TeamFactory} from a short alias or a fully qualified class name. */
+/**
+ * Creates a {@link TeamFactory} from a short alias or a fully qualified class name.
+ * {@code human:<team>} (or just {@code human}, meaning {@code human:simple}) is a {@link HumanTeam}
+ * in which a person controls one player and {@code <team>}'s AI the others.
+ */
 public final class TeamLoader {
     private static final Map<String, String> ALIASES = new LinkedHashMap<>();
 
@@ -20,11 +24,15 @@ public final class TeamLoader {
     }
 
     public static String aliasList() {
-        return String.join(", ", ALIASES.keySet());
+        return String.join(", ", ALIASES.keySet()) + ", human:<team>";
     }
 
     /** @throws IllegalArgumentException with a readable message if the team cannot be created */
     public static TeamFactory load(String nameOrAlias) {
+        if (nameOrAlias.equalsIgnoreCase("human"))
+            return new HumanTeam(load("simple"));
+        if (nameOrAlias.toLowerCase().startsWith("human:"))
+            return new HumanTeam(load(nameOrAlias.substring("human:".length())));
         String className = ALIASES.getOrDefault(nameOrAlias.toLowerCase(), nameOrAlias);
         Class<?> type;
         try {

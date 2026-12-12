@@ -13,7 +13,7 @@ import soccer.api.TeamFactory;
  *   <li>Every kick is chosen by simulating many candidate kicks (shots, passes, dribbles,
  *       clearances) and checking who would reach the ball first ({@link KickPlanner}).</li>
  * </ul>
- * Press D in the game window to see its intercept targets, predicted ball path and kick choices.
+ * Press V in the game window to see its intercept targets, predicted ball path and kick choices.
  */
 public class TacticalTeam implements TeamFactory {
 

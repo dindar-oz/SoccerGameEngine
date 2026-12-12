@@ -1,6 +1,6 @@
 package soccer.api;
 
-import math.geom2d.Vector2D;
+import live.util.Vector2D;
 
 /**
  * Every rule and physical constant of the game, in one place.
@@ -12,9 +12,11 @@ import math.geom2d.Vector2D;
  *   <li>Team (side) 0 defends the left goal (x = 0), team 1 defends the right goal (x = {@link #PITCH_WIDTH}).
  *       Teams switch sides at half time, so always use {@code me.getTeam()} and
  *       {@link GameView#getGoalCenter(int)} instead of hard-coding a direction.</li>
- *   <li>The game advances in fixed ticks ({@link #TICKS_PER_SECOND} per second of match time).
- *       One tick is {@link #TICK_DT} physics time units. Velocities are in pixels per physics
- *       time unit, so an object moving at speed {@code v} travels {@code v * TICK_DT} pixels per tick.</li>
+ *   <li>The units are the course framework's: pixels, seconds and radians. Speeds are in px/s,
+ *       accelerations in px/s<sup>2</sup>, angles in radians (0 = along the x axis, counter-clockwise)
+ *       and rotations in rad/s. Times are seconds of match time.</li>
+ *   <li>The game advances in fixed ticks of {@link #TICK_DT} seconds ({@link #TICKS_PER_SECOND} per second),
+ *       so an object moving at speed {@code v} travels {@code v * TICK_DT} pixels per tick.</li>
  * </ul>
  */
 public final class GameRules {
@@ -26,8 +28,8 @@ public final class GameRules {
 
     /** Simulation ticks per second of match time. */
     public static final int TICKS_PER_SECOND = 60;
-    /** Physics time units per tick. */
-    public static final double TICK_DT = 0.5;
+    /** Seconds per tick. */
+    public static final double TICK_DT = 1.0 / TICKS_PER_SECOND;
     /** Default length of one half, in seconds of match time. */
     public static final int DEFAULT_HALF_SECONDS = 60;
 
@@ -35,7 +37,12 @@ public final class GameRules {
 
     public static final double PITCH_WIDTH = 1320;
     public static final double PITCH_HEIGHT = 720;
-    /** The walls are this far outside the pitch lines; the ball and players bounce off them. */
+    /**
+     * The ball bounces off walls this far outside the pitch lines. The goal lines between the
+     * posts are open: there is no wall there, the ball goes into the goal.
+     * Players are stopped where their centre is as close to a wall as the ball's centre can be,
+     * so a player can always get to the ball, even in a corner.
+     */
     public static final double WALL_MARGIN = 2;
     /** Size of the goal opening along the goal line (y axis), centred on the half-way height. */
     public static final double GOAL_WIDTH = 80;
@@ -51,47 +58,51 @@ public final class GameRules {
 
     public static final int PLAYERS_PER_TEAM = 5;
     public static final double PLAYER_RADIUS = 10;
-    /** Maximum player speed. */
-    public static final double MAX_SPEED = 3;
+    /** Maximum player speed (px/s). */
+    public static final double MAX_SPEED = 90;
     /**
-     * Maximum player acceleration. It applies to every steering type: a Kinematic steering
-     * (a requested velocity) is turned into the acceleration needed to reach that velocity,
+     * Maximum player acceleration (px/s<sup>2</sup>). It applies to every kind of behaviour: the
+     * velocity a KinematicBehavior asks for is turned into the acceleration needed to reach it,
      * limited to this value.
      */
-    public static final double MAX_ACCELERATION = 1;
-    /** Maximum rotation speed (radians per physics time unit). */
-    public static final double MAX_ROTATION = 0.1;
+    public static final double MAX_ACCELERATION = 900;
+    /** Maximum rotation speed (rad/s). */
+    public static final double MAX_ROTATION = 3;
 
     // ---------------------------------------------------------------- Stamina
 
     public static final double MAX_STAMINA = 200;
     public static final double MIN_STAMINA = 0;
-    /** Stamina regained every tick. */
-    public static final double STAMINA_RECOVERY_PER_TICK = 0.8;
-    /** Stamina lost every tick, per unit of speed above {@link #FATIGUE_SPEED}. */
-    public static final double STAMINA_PENALTY = 0.05;
-    /** Moving slower than this costs no stamina. */
-    public static final double FATIGUE_SPEED = 0.1;
+    /** Stamina regained per second. */
+    public static final double STAMINA_RECOVERY = 48;
+    /**
+     * Stamina lost per second, for every px/s of speed above {@link #FATIGUE_SPEED}
+     * (in other words, per pixel run faster than that).
+     */
+    public static final double STAMINA_PENALTY = 0.1;
+    /** Moving slower than this (px/s) costs no stamina. */
+    public static final double FATIGUE_SPEED = 3;
     /** A player whose stamina drops below this becomes fatigued. */
     public static final double FATIGUE_STAMINA = 50;
     /** A fatigued player recovers once its stamina reaches this value. */
     public static final double FATIGUE_RECOVER_STAMINA = 60;
-    /** While fatigued, a player ignores its AI and slows down with this deceleration. */
-    public static final double FATIGUE_DECELERATION = 0.6;
+    /** While fatigued, a player ignores its AI and slows down with this deceleration (px/s<sup>2</sup>). */
+    public static final double FATIGUE_DECELERATION = 540;
 
     // ---------------------------------------------------------------- Ball
 
     public static final double BALL_RADIUS = 5;
-    public static final double MAX_BALL_SPEED = 15;
-    /** Deceleration of a moving ball. */
-    public static final double BALL_FRICTION = 0.35;
+    /** Maximum ball speed (px/s). */
+    public static final double MAX_BALL_SPEED = 450;
+    /** Deceleration of a moving ball (px/s<sup>2</sup>). */
+    public static final double BALL_FRICTION = 315;
     /**
      * Every tick the friction force is rotated by a random angle in
      * [-BALL_FRICTION_NOISE, BALL_FRICTION_NOISE] radians, so the ball's path is slightly unpredictable.
      */
-    public static final double BALL_FRICTION_NOISE = movement.steering.Friction.NoiseRange;
-    /** Below this speed the ball stops. */
-    public static final double MIN_BALL_SPEED = 0.0001;
+    public static final double BALL_FRICTION_NOISE = 0.2;
+    /** Below this speed (px/s) the ball stops. */
+    public static final double MIN_BALL_SPEED = 0.003;
 
     // ---------------------------------------------------------------- Kicking
 

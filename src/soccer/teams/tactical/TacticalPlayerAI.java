@@ -1,8 +1,8 @@
 package soccer.teams.tactical;
 
-import math.geom2d.Vector2D;
-import movement.steering.SteeringBehavior;
-import movement.steering.SteeringInfo;
+import live.movement.behavior.KinematicBehavior;
+import live.movement.core.KinematicSteeringOutput;
+import live.util.Vector2D;
 import soccer.api.*;
 
 import java.awt.Color;
@@ -30,7 +30,7 @@ final class TacticalPlayerAI implements PlayerAI {
     }
 
     @Override
-    public SteeringBehavior getSteering(PlayerView me, GameView game) {
+    public KinematicBehavior getBehavior(PlayerView me, GameView game) {
         brain.update(me, game);
         if (index == brain.chaser || index == brain.supporter) {
             target = brain.interceptPoint(index);
@@ -45,21 +45,21 @@ final class TacticalPlayerAI implements PlayerAI {
     @Override
     public Kick getKick(PlayerView me, GameView game) {
         lastPlan = null;
-        if (me.getPosition().minus(game.getBallPosition()).norm() > PLAN_DISTANCE)
+        if (me.getPosition().minus(game.getBallPosition()).length() > PLAN_DISTANCE)
             return Kick.none();
         lastPlan = brain.kickPlan(game);
         return lastPlan.toKick();
     }
 
     /** Runs to {@code target} as fast as possible and stops on it. */
-    private static SteeringBehavior goTo(Vector2D target) {
-        return (staticInfo, kinematicInfo) -> {
-            Vector2D d = target.minus(staticInfo.getPosition());
-            double dist = d.norm();
+    private static KinematicBehavior goTo(Vector2D target) {
+        return character -> {
+            Vector2D d = target.minus(character.getPosition());
+            double dist = d.length();
             if (dist < 1e-6)
-                return new SteeringInfo(new Vector2D(0, 0), 0, SteeringInfo.SteeringType.Kinematic);
+                return KinematicSteeringOutput.STOP;
             double speed = Math.min(MAX_SPEED, Math.min(Math.sqrt(2 * BRAKING * dist), dist / TICK_DT));
-            return new SteeringInfo(d.times(speed / dist), 0, SteeringInfo.SteeringType.Kinematic);
+            return KinematicSteeringOutput.velocity(d.times(speed / dist));
         };
     }
 

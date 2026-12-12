@@ -1,6 +1,7 @@
 package soccer.api;
 
-import math.geom2d.Vector2D;
+import live.movement.core.Agent;
+import live.util.Vector2D;
 
 /**
  * Read-only snapshot of the whole game, taken at the start of the current tick.
@@ -32,6 +33,36 @@ public final class GameView {
 
     public Vector2D getBallVelocity() {
         return ballVelocity;
+    }
+
+    /** The ball as a movement target, for example {@code new Pursue(game.getBall(), MAX_ACCELERATION)}. */
+    public Agent getBall() {
+        return new Agent() {
+            @Override
+            public Vector2D getPosition() {
+                return ballPosition;
+            }
+
+            @Override
+            public double getOrientation() {
+                return ballVelocity.angle();
+            }
+
+            @Override
+            public Vector2D getVelocity() {
+                return ballVelocity;
+            }
+
+            @Override
+            public double getRotation() {
+                return 0;
+            }
+
+            @Override
+            public double getMaxSpeed() {
+                return GameRules.MAX_BALL_SPEED;
+            }
+        };
     }
 
     public int getPlayerCount(int team) {

@@ -1,14 +1,18 @@
 package soccer.internal;
 
-import math.geom2d.Vector2D;
+import live.util.Vector2D;
 import soccer.api.GameView;
 import soccer.api.PlayerView;
 
 import javax.imageio.ImageIO;
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.geom.AffineTransform;
@@ -29,7 +33,13 @@ import static soccer.api.GameRules.*;
  * {@link soccer.api.GameRules#TICKS_PER_SECOND} whatever the frame rate, so a match plays the same
  * on every machine. The picture is scaled to fit the window.
  * <p>
- * Keys: SPACE pause, D debug drawings, 1-4 speed (1x, 2x, 4x, 8x).
+ * Keys: SPACE pause, V debug drawings, M sound on/off, 1-4 speed (1x, 2x, 4x, 8x).
+ * With a {@link HumanTeam}: W A S D or arrows move, mouse buttons pass / shoot at the cursor,
+ * Q switches player. Without one, no mouse or movement input is read at all.
+ * <p>
+ * After a goal and at half time the window holds play for a moment (a banner, the crowd or the
+ * whistle), then the referee whistles for the kick-off. This only delays the simulation, so the
+ * match itself is the same as without a window.
  */
 @SuppressWarnings("serial") // Swing components are never serialized here
 public final class SoccerApp extends JPanel {
@@ -42,6 +52,10 @@ public final class SoccerApp extends JPanel {
     private static final double MS_PER_TICK = 1000.0 / TICKS_PER_SECOND;
     private static final int MAX_TICKS_PER_FRAME = 16;
     private static final int END_SCREEN_MS = 3000;
+    private static final double GOAL_HOLD_MS = 2500;
+    private static final double HALF_TIME_HOLD_MS = 3000;
+    /** Kick sounds only up to this speed-up; faster, they would rattle. */
+    private static final int MAX_SPEED_WITH_KICK_SOUNDS = 2;
 
     /** Colour of team A and team B; a team keeps its colour when the sides swap. */
     private static final Color[] TEAM_COLORS = {Color.RED, new Color(60, 120, 255)};
@@ -58,13 +72,21 @@ public final class SoccerApp extends JPanel {
     private static final Font PLAYER_FONT = new Font(Font.SANS_SERIF, Font.BOLD, 10);
     private static final Font DEBUG_FONT = new Font(Font.SANS_SERIF, Font.PLAIN, 11);
     private static final Font HEADER_FONT = new Font(Font.MONOSPACED, Font.BOLD, 15);
+    private static final Font BANNER_FONT = new Font(Font.SANS_SERIF, Font.BOLD, 56);
+    private static final Color BANNER_BACKGROUND = new Color(0, 0, 0, 150);
 
     private static final Stroke THIN = new BasicStroke(1f);
     private static final Stroke PITCH_LINE = new BasicStroke(3f);
     private static final Stroke GOAL_LINE = new BasicStroke(8f);
+    private static final Stroke HUMAN_RING = new BasicStroke(2f);
+    private static final Stroke AIM_LINE = new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND,
+            1f, new float[]{6f, 5f}, 0f);
 
     private final Match match;
     private final BufferedImage grass;
+    private final SoundEffects sounds;
+    /** The person's input if one of the teams is a HumanTeam, otherwise null. */
+    private final HumanInput input;
     private final Timer timer;
     private final CountDownLatch closed = new CountDownLatch(1);
 
@@ -74,11 +96,41 @@ public final class SoccerApp extends JPanel {
     private boolean paused;
     private boolean showDebug = true;
     private int endScreenMs;
+    /** Time (ms of match time) play is held after a goal or at half time; then the kick-off whistle. */
+    private double holdMs;
+    private String banner;
+    private Color bannerColor = Color.WHITE;
     private JFrame frame;
 
     private SoccerApp(Match match) {
         this.match = match;
         this.grass = loadImage("res/grass2.jpg");
+        this.sounds = new SoundEffects("res/sounds");
+        match.setListener(new MatchListener() {
+            @Override
+            public void kick(double ballSpeed) {
+                if (speed <= MAX_SPEED_WITH_KICK_SOUNDS)
+                    sounds.kick(ballSpeed);
+            }
+
+            @Override
+            public void goal(int side) {
+                sounds.goal();
+                hold(GOAL_HOLD_MS, "GOAL!  " + match.getWorld().getTeamName(side), TEAM_COLORS[match.teamOnSide(side)]);
+            }
+
+            @Override
+            public void halfTime() {
+                sounds.halfTimeWhistle();
+                hold(HALF_TIME_HOLD_MS, "HALF TIME", Color.WHITE);
+            }
+
+            @Override
+            public void fullTime() {
+                sounds.fullTimeWhistle();
+            }
+        });
+        this.input = attachHuman(match);
         setBackground(BACKGROUND);
         setPreferredSize(initialSize());
         setFocusable(true);
@@ -86,8 +138,18 @@ public final class SoccerApp extends JPanel {
             @Override
             public void keyPressed(KeyEvent e) {
                 onKey(e.getKeyCode());
+                if (input != null)
+                    onMoveKey(e.getKeyCode(), true);
+            }
+
+            @Override
+            public void keyReleased(KeyEvent e) {
+                if (input != null)
+                    onMoveKey(e.getKeyCode(), false);
             }
         });
+        if (input != null)
+            listenToMouse();
         timer = new Timer(1000 / TICKS_PER_SECOND, e -> onFrame());
         timer.setCoalesce(true);
     }
@@ -110,6 +172,7 @@ public final class SoccerApp extends JPanel {
             @Override
             public void windowClosed(WindowEvent e) {
                 timer.stop();
+                sounds.close();
                 match.abort();
                 closed.countDown();
             }
@@ -121,6 +184,92 @@ public final class SoccerApp extends JPanel {
         requestFocusInWindow();
         lastFrameNanos = System.nanoTime();
         timer.start();
+        sounds.whistle(); // kick-off
+    }
+
+    /** Lets the person play if one team is a HumanTeam (a Match never has two). */
+    private static HumanInput attachHuman(Match match) {
+        for (int team = 0; team < 2; team++) {
+            if (match.getTeam(team) instanceof HumanTeam human) {
+                HumanInput in = new HumanInput();
+                human.attach(in);
+                return in;
+            }
+        }
+        return null;
+    }
+
+    private void onMoveKey(int key, boolean down) {
+        switch (key) {
+            case KeyEvent.VK_W, KeyEvent.VK_UP -> input.up = down;
+            case KeyEvent.VK_S, KeyEvent.VK_DOWN -> input.down = down;
+            case KeyEvent.VK_A, KeyEvent.VK_LEFT -> input.left = down;
+            case KeyEvent.VK_D, KeyEvent.VK_RIGHT -> input.right = down;
+            case KeyEvent.VK_Q -> {
+                if (down)
+                    input.requestSwitch();
+            }
+            default -> {
+            }
+        }
+    }
+
+    private void listenToMouse() {
+        MouseAdapter mouse = new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                input.aim = toPitch(e.getX(), e.getY());
+                if (e.getButton() == MouseEvent.BUTTON1)
+                    input.pass = true;
+                else if (e.getButton() == MouseEvent.BUTTON3)
+                    input.shoot = true;
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                if (e.getButton() == MouseEvent.BUTTON1)
+                    input.pass = false;
+                else if (e.getButton() == MouseEvent.BUTTON3)
+                    input.shoot = false;
+            }
+
+            @Override
+            public void mouseMoved(MouseEvent e) {
+                input.aim = toPitch(e.getX(), e.getY());
+            }
+
+            @Override
+            public void mouseDragged(MouseEvent e) {
+                input.aim = toPitch(e.getX(), e.getY());
+            }
+
+            @Override
+            public void mouseExited(MouseEvent e) {
+                input.aim = null;
+            }
+        };
+        addMouseListener(mouse);
+        addMouseMotionListener(mouse);
+        addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusLost(FocusEvent e) {
+                input.releaseAll(); // keys released in another window never reach us
+            }
+        });
+    }
+
+    /** Window pixel to pitch coordinates (the inverse of the drawing transform). */
+    private Vector2D toPitch(int px, int py) {
+        double scale = Math.min(getWidth() / (double) VIEW_WIDTH, getHeight() / (double) VIEW_HEIGHT);
+        double vx = (px - (getWidth() - VIEW_WIDTH * scale) / 2) / scale;
+        double vy = (py - (getHeight() - VIEW_HEIGHT * scale) / 2) / scale;
+        return new Vector2D(vx - FRAME_WIDTH, FRAME_WIDTH + PITCH_HEIGHT - vy);
+    }
+
+    private void hold(double ms, String text, Color color) {
+        holdMs = ms;
+        banner = text;
+        bannerColor = color;
     }
 
     /** The full drawing size, shrunk if needed so the window fits on the screen (e.g. with display scaling). */
@@ -141,9 +290,12 @@ public final class SoccerApp extends JPanel {
     }
 
     private void onKey(int key) {
-        if (key == KeyEvent.VK_SPACE)
+        if (key == KeyEvent.VK_SPACE) {
             paused = !paused;
-        else if (key == KeyEvent.VK_D)
+            sounds.setPaused(paused);
+        } else if (key == KeyEvent.VK_M)
+            sounds.setMuted(!sounds.isMuted());
+        else if (key == KeyEvent.VK_V)
             showDebug = !showDebug;
         else if (key >= KeyEvent.VK_1 && key <= KeyEvent.VK_4)
             speed = 1 << (key - KeyEvent.VK_1);
@@ -161,10 +313,16 @@ public final class SoccerApp extends JPanel {
                 frame.dispose();
                 return;
             }
+        } else if (!paused && holdMs > 0) {
+            holdMs -= deltaMs * speed;
+            if (holdMs <= 0) {
+                banner = null;
+                sounds.whistle(); // kick-off
+            }
         } else if (!paused) {
             accumulatedMs += deltaMs * speed;
             int ticks = 0;
-            while (accumulatedMs >= MS_PER_TICK && !match.isFinished()) {
+            while (accumulatedMs >= MS_PER_TICK && !match.isFinished() && holdMs <= 0) {
                 match.step();
                 accumulatedMs -= MS_PER_TICK;
                 if (++ticks == MAX_TICKS_PER_FRAME) {
@@ -172,6 +330,8 @@ public final class SoccerApp extends JPanel {
                     break;
                 }
             }
+            if (holdMs > 0)
+                accumulatedMs = 0; // a goal or half time: play is held, start afresh afterwards
         }
         repaint();
     }
@@ -209,9 +369,13 @@ public final class SoccerApp extends JPanel {
             drawMeasureLines(g);
             drawPitch(g);
             drawEntities(g, view);
+            if (input != null)
+                drawHuman(g, view);
             if (showDebug && match.getConfig().debugDraw)
                 drawDebug(g, world);
             drawScoreBoard(g, world);
+            if (banner != null && !match.isFinished())
+                drawBanner(g);
         } finally {
             g.dispose();
         }
@@ -333,6 +497,8 @@ public final class SoccerApp extends JPanel {
             status += "  PAUSED";
         if (speed > 1)
             status += "  x" + speed;
+        if (sounds.isMuted())
+            status += "  MUTED";
 
         String left = world.getTeamName(0) + "  " + match.getScore(match.teamOnSide(0));
         String right = match.getScore(match.teamOnSide(1)) + "  " + world.getTeamName(1);
@@ -350,8 +516,43 @@ public final class SoccerApp extends JPanel {
 
         g.setColor(FRAME_COLOR);
         drawString(g, status, FRAME_WIDTH, y);
-        String help = "SPACE pause  D debug  1-4 speed";
+        String help = "SPACE pause  V debug  M sound  1-4 speed";
         drawString(g, help, VIEW_WIDTH - FRAME_WIDTH - fm.stringWidth(help), y);
+    }
+
+    /** The controlled player's ring, the aim line while a mouse button is held, and the controls. */
+    private void drawHuman(Graphics2D g, GameView view) {
+        int side = input.controlledSide, index = input.controlledIndex;
+        if (side >= 0 && index >= 0 && index < view.getPlayerCount(side)) {
+            Vector2D p = view.getPlayer(side, index).getPosition();
+            double r = PLAYER_RADIUS + 5;
+            g.setColor(Color.YELLOW);
+            g.setStroke(HUMAN_RING);
+            g.draw(new Ellipse2D.Double(sx(p.x()) - r, sy(p.y()) - r, 2 * r, 2 * r));
+        }
+        Vector2D aim = input.aim;
+        if (aim != null && input.kickHeld()) {
+            Vector2D ball = view.getBallPosition();
+            g.setColor(input.shoot ? Color.RED : Color.YELLOW);
+            g.setStroke(AIM_LINE);
+            g.draw(new Line2D.Double(sx(ball.x()), sy(ball.y()), sx(aim.x()), sy(aim.y())));
+        }
+        g.setStroke(THIN);
+        g.setFont(LABEL_FONT);
+        g.setColor(FRAME_COLOR);
+        String help = "W A S D move   hold left button: pass to the cursor   hold right button: shoot   Q switch player";
+        drawString(g, help, VIEW_WIDTH - FRAME_WIDTH - g.getFontMetrics().stringWidth(help), VIEW_HEIGHT - 4);
+    }
+
+    private void drawBanner(Graphics2D g) {
+        g.setFont(BANNER_FONT);
+        FontMetrics fm = g.getFontMetrics();
+        double w = fm.stringWidth(banner) + 60, h = fm.getHeight() + 20;
+        double cx = VIEW_WIDTH / 2.0, cy = VIEW_HEIGHT / 2.0;
+        g.setColor(BANNER_BACKGROUND);
+        g.fill(new java.awt.geom.RoundRectangle2D.Double(cx - w / 2, cy - h / 2, w, h, 20, 20));
+        g.setColor(bannerColor);
+        drawString(g, banner, cx - fm.stringWidth(banner) / 2.0, cy + (fm.getAscent() - fm.getDescent()) / 2.0);
     }
 
     private static void drawString(Graphics2D g, String text, double x, double y) {

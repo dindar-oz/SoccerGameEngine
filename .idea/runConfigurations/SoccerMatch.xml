@@ -2,7 +2,6 @@
   <configuration default="false" name="SoccerMatch" type="Application" factoryName="Application">
     <option name="MAIN_CLASS_NAME" value="soccer.SoccerMatch" />
     <module name="SoccerGameEngine" />
-    <option name="PROGRAM_PARAMETERS" value="simple yourteam" />
     <method v="2">
       <option name="Make" enabled="true" />
     </method>

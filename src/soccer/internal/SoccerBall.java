@@ -1,66 +1,77 @@
 package soccer.internal;
 
-
-import math.geom2d.Vector2D;
-import movement.KinematicInfo;
-import movement.MovingEntity;
-import movement.SimpleCollision;
-import movement.StaticInfo;
-import movement.steering.Friction;
-import movement.steering.SteeringInfo;
+import live.movement.core.Kinematic;
+import live.movement.core.SteeringOutput;
+import live.util.Vector2D;
 
 import java.awt.geom.Rectangle2D;
 import java.util.Random;
 
 import static soccer.api.GameRules.*;
 
-final class SoccerBall extends MovingEntity {
+/**
+ * The ball: a framework {@link Kinematic} slowed down by friction. The friction force is turned
+ * by a small random angle every tick, so the ball's path is slightly unpredictable.
+ */
+final class SoccerBall {
 
     private final Vector2D initialPosition;
-    private final Friction friction;
+    private final Walls walls;
+    private final Random rng;
+    private final Kinematic kinematic;
 
     SoccerBall(Vector2D initialPosition, Rectangle2D bounds, Random rng) {
-        super(new StaticInfo(initialPosition.clone(), 0), KinematicInfo.Zero(), bounds);
-        setCollisionHandler(new SimpleCollision(BALL_RADIUS));
-        this.friction = new Friction(BALL_FRICTION, rng);
         this.initialPosition = initialPosition;
+        this.walls = new Walls(bounds, true);
+        this.rng = rng;
+        this.kinematic = new Kinematic(initialPosition);
+    }
+
+    Vector2D getPosition() {
+        return kinematic.getPosition();
+    }
+
+    Vector2D getVelocity() {
+        return kinematic.getVelocity();
     }
 
     void step() {
-        Vector2D before = kinematicInfo.getVelocity();
-        SteeringInfo steering = friction.getSteering(staticInfo, kinematicInfo);
-        kinematicInfo.update(steering, TICK_DT, MAX_BALL_SPEED, MAX_ROTATION);
+        Vector2D before = kinematic.getVelocity();
+        kinematic.update(friction(before), MAX_BALL_SPEED, TICK_DT);
 
         // Friction slows the ball down but must never push it backwards: stop it instead.
-        Vector2D after = kinematicInfo.getVelocity();
-        if (after.norm() < MIN_BALL_SPEED || after.dot(before) <= 0)
-            kinematicInfo = KinematicInfo.Zero();
+        Vector2D after = kinematic.getVelocity();
+        if (after.length() < MIN_BALL_SPEED || after.dot(before) <= 0)
+            kinematic.setVelocity(Vector2D.ZERO);
 
-        staticInfo.update(kinematicInfo, TICK_DT);
-        collisionHandler.handle(this);
+        walls.handle(kinematic, BALL_RADIUS);
     }
 
-    void kick(Vector2D velocity) {
-        if (velocity == null || Double.isNaN(velocity.x()) || Double.isNaN(velocity.y())
-                || Double.isInfinite(velocity.x()) || Double.isInfinite(velocity.y()))
-            return;
-        double speed = velocity.norm();
-        if (speed < MIN_BALL_SPEED)
-            kinematicInfo = KinematicInfo.Zero();
-        else if (speed > MAX_BALL_SPEED)
-            kinematicInfo = new KinematicInfo(velocity.times(MAX_BALL_SPEED / speed), 0);
-        else
-            kinematicInfo = new KinematicInfo(velocity.clone(), 0);
+    /** BALL_FRICTION against the velocity, turned by a random angle in [-BALL_FRICTION_NOISE, BALL_FRICTION_NOISE]. */
+    private SteeringOutput friction(Vector2D velocity) {
+        if (velocity.length() <= MIN_BALL_SPEED)
+            return SteeringOutput.NONE;
+        double angle = velocity.angle() + Math.PI + BALL_FRICTION_NOISE * (2 * rng.nextDouble() - 1);
+        return SteeringOutput.linear(Vector2D.fromAngle(angle, BALL_FRICTION));
+    }
+
+    /** Gives the ball this velocity (limited to MAX_BALL_SPEED); returns false if it is not a valid velocity. */
+    boolean kick(Vector2D velocity) {
+        if (velocity == null || !Double.isFinite(velocity.x()) || !Double.isFinite(velocity.y()))
+            return false;
+        Vector2D v = velocity.truncate(MAX_BALL_SPEED);
+        kinematic.setVelocity(v.length() < MIN_BALL_SPEED ? Vector2D.ZERO : v);
+        kinematic.setRotation(0);
+        return true;
     }
 
     void resetToKickOff() {
-        staticInfo.setPosition(initialPosition.clone());
-        kinematicInfo = KinematicInfo.Zero();
+        kinematic.set(new Kinematic(initialPosition));
     }
 
     // Test hook.
     void setState(Vector2D position, Vector2D velocity) {
-        staticInfo.setPosition(position);
-        kinematicInfo = new KinematicInfo(velocity, 0);
+        kinematic.setPosition(position);
+        kinematic.setVelocity(velocity);
     }
 }

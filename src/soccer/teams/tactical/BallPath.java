@@ -1,6 +1,6 @@
 package soccer.teams.tactical;
 
-import math.geom2d.Vector2D;
+import live.util.Vector2D;
 
 import static soccer.api.GameRules.*;
 
@@ -56,6 +56,9 @@ final class BallPath {
                 stopTick = k - 1;
                 break;
             }
+            // As the framework's Kinematic.update: move with the current velocity, then slow down.
+            x += vx * TICK_DT;
+            y += vy * TICK_DT;
             double nvx = vx - vx / speed * BALL_FRICTION * TICK_DT;
             double nvy = vy - vy / speed * BALL_FRICTION * TICK_DT;
             if (nvx * vx + nvy * vy <= 0 || Math.hypot(nvx, nvy) < MIN_BALL_SPEED) {
@@ -64,12 +67,11 @@ final class BallPath {
             }
             vx = nvx;
             vy = nvy;
-            x += vx * TICK_DT;
-            y += vy * TICK_DT;
 
-            if ((x > MAX_X && vx > 0) || (x < MIN_X && vx < 0)) vx = -vx;
+            boolean endWall = !isGoalMouth(y); // no wall between the goal posts
+            if (endWall && ((x > MAX_X && vx > 0) || (x < MIN_X && vx < 0))) vx = -vx;
             if ((y > MAX_Y && vy > 0) || (y < MIN_Y && vy < 0)) vy = -vy;
-            x = Math.max(MIN_X, Math.min(MAX_X, x));
+            if (endWall) x = Math.max(MIN_X, Math.min(MAX_X, x));
             y = Math.max(MIN_Y, Math.min(MAX_Y, y));
             xs[k] = x;
             ys[k] = y;

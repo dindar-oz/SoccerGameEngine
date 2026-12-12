@@ -1,6 +1,6 @@
 package soccer.internal;
 
-import math.geom2d.Vector2D;
+import live.util.Vector2D;
 import soccer.api.DebugGraphics;
 
 import java.awt.Color;

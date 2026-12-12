@@ -1,13 +1,13 @@
 package soccer.api;
 
-import movement.steering.SteeringBehavior;
+import live.movement.behavior.MovementBehavior;
 
 /**
  * The brain of one player. The engine creates one instance per player (see {@link TeamFactory})
  * and calls it once per tick, in this order:
  * <ol>
  *   <li>{@link #hear} for every message a teammate sent in the previous tick,</li>
- *   <li>{@link #getSteering}, then the returned behaviour is evaluated to get the movement,</li>
+ *   <li>{@link #getBehavior}, then the returned behaviour is evaluated to get the movement,</li>
  *   <li>{@link #getKick},</li>
  *   <li>{@link #talk},</li>
  *   <li>{@link #debugDraw} (only when the game is drawn on screen).</li>
@@ -33,11 +33,18 @@ public interface PlayerAI {
     }
 
     /**
-     * How the player should move this tick. The engine evaluates the behaviour with a copy of the
-     * player's current state, so changing that state inside the behaviour has no effect.
-     * Returning {@code null} means no steering.
+     * How the player should move this tick: a behaviour of the course framework, either a
+     * {@code SteeringBehavior} (it gives an acceleration, e.g. Seek, Arrive, Pursue) or a
+     * {@code KinematicBehavior} (it gives a velocity, e.g. KinematicSeek). Implement one of those
+     * two interfaces for your own behaviours, never MovementBehavior itself.
+     * <p>
+     * The engine calls the behaviour's {@code getSteering} with this player ({@code me}) and then
+     * applies the result under the game's rules: the acceleration is limited to
+     * {@link GameRules#MAX_ACCELERATION}, also for kinematic behaviours, and the speed to
+     * {@link GameRules#MAX_SPEED}. Returning {@code null} means no acceleration: the player
+     * keeps its velocity.
      */
-    SteeringBehavior getSteering(PlayerView me, GameView game);
+    MovementBehavior getBehavior(PlayerView me, GameView game);
 
     /**
      * What to do with the ball if this player can kick it this tick

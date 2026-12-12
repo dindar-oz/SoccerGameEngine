@@ -26,9 +26,10 @@ final class Reach {
         double v = (p.getVelocity().x() * dx + p.getVelocity().y() * dy) / (d + CONTACT);
         double covered = 0;
         int ticks = 0;
+        // As the framework's Kinematic.update: move with the current velocity, then accelerate.
         while (v < MAX_SPEED) {
-            v = Math.min(MAX_SPEED, v + DV);
             covered += v * TICK_DT;
+            v = Math.min(MAX_SPEED, v + DV);
             ticks++;
             if (covered >= d)
                 return ticks;

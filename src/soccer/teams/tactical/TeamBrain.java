@@ -1,6 +1,6 @@
 package soccer.teams.tactical;
 
-import math.geom2d.Vector2D;
+import live.util.Vector2D;
 import soccer.api.GameView;
 import soccer.api.PlayerView;
 
@@ -92,8 +92,8 @@ final class TeamBrain {
             Vector2D ball = game.getBallPosition();
             int nearest = 0;
             for (int i = 1; i < PLAYERS_PER_TEAM; i++)
-                if (game.getPlayer(team, i).getPosition().minus(ball).norm()
-                        < game.getPlayer(team, nearest).getPosition().minus(ball).norm())
+                if (game.getPlayer(team, i).getPosition().minus(ball).length()
+                        < game.getPlayer(team, nearest).getPosition().minus(ball).length())
                     nearest = i;
             plan = KickPlanner.plan(game.getPlayer(team, nearest), game);
         }
@@ -104,8 +104,8 @@ final class TeamBrain {
         Vector2D ball = game.getBallPosition();
         int best = 1;
         for (int i = 2; i < PLAYERS_PER_TEAM; i++)
-            if (game.getPlayer(team, i).getPosition().minus(ball).norm()
-                    < game.getPlayer(team, best).getPosition().minus(ball).norm())
+            if (game.getPlayer(team, i).getPosition().minus(ball).length()
+                    < game.getPlayer(team, best).getPosition().minus(ball).length())
                 best = i;
         return best;
     }
@@ -167,7 +167,7 @@ final class TeamBrain {
     private Vector2D onGoalLine(Vector2D ball, double fraction, double min, double max, double sideways) {
         Vector2D goal = new Vector2D(xAt(0), PITCH_HEIGHT / 2);
         Vector2D toBall = ball.minus(goal);
-        double d = toBall.norm();
+        double d = toBall.length();
         if (d < 1)
             return goal;
         Vector2D dir = toBall.times(1 / d);
